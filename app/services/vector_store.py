@@ -30,7 +30,9 @@ class QdrantVectorStore:
                 if attempt == 14:
                     break
                 time.sleep(2)
-        raise RuntimeError("Qdrant did not become ready during application startup.") from last_error
+        raise RuntimeError(
+            "Qdrant did not become ready during application startup."
+        ) from last_error
 
     def upsert_document_chunks(
         self,

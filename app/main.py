@@ -1,5 +1,5 @@
-from contextlib import asynccontextmanager
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -8,9 +8,9 @@ from app.api.routes.chat import router as chat_router
 from app.api.routes.documents import router as documents_router
 from app.core.config import get_settings
 from app.core.container import build_container
+from app.db import models  # noqa: F401 - registers ORM models with Base.metadata
 from app.db.base import Base
 from app.db.session import engine
-from app.db import models  # noqa: F401 - registers ORM models with Base.metadata
 
 settings = get_settings()
 logging.basicConfig(
