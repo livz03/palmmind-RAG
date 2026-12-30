@@ -1,0 +1,22 @@
+PALMMIND AI - CANDIDATE HANDBOOK
+
+About Us:
+PalmMind AI develops intelligent applications using artificial intelligence,
+machine learning, and retrieval augmented generation.
+
+Interview Process:
+Candidates participate in technical interviews to demonstrate their
+programming, problem-solving, and AI engineering skills.
+
+Interview Booking:
+Candidates should provide their full name, email address, preferred date,
+and preferred time when requesting an interview.
+
+Technical Skills:
+Important skills include Python, FastAPI, REST APIs, vector databases,
+embeddings, LLM integration, SQL databases, and Redis.
+
+Document Retrieval:
+A retrieval augmented generation system extracts document content,
+splits content into chunks, creates embeddings, and retrieves relevant
+information to answer user questions.
