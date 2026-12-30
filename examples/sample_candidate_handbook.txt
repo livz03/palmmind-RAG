@@ -1,0 +1,25 @@
+SAMPLE DOCUMENT — FICTIONAL TEST CONTENT
+
+This file is provided only to test the PalmMind document ingestion and retrieval APIs.
+It does not describe PalmMind Technology or any real employer's policies.
+
+Candidate Interview Process
+
+1. A candidate may submit an interview request with their full name, email address,
+   preferred date, and preferred time.
+2. An interview request is not a confirmed appointment. The hiring team must review
+   availability and send a separate confirmation.
+3. Candidates should keep their contact email accurate so the hiring team can respond.
+
+Document Knowledge Base
+
+The document ingestion service accepts PDF and plain-text files. Each uploaded file
+is converted into text, divided into chunks, embedded, and indexed in a vector database.
+The recursive chunking strategy prefers paragraph and sentence boundaries. The fixed-size
+strategy creates predictable character windows with overlap.
+
+Conversational Retrieval
+
+A question is embedded and compared with indexed document chunks. The most relevant
+chunks are supplied as evidence to the language model. Answers should state when the
+available document evidence is insufficient and should identify relevant source chunks.
