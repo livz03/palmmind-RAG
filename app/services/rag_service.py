@@ -44,7 +44,10 @@ class RAGService:
         if is_booking_cancellation(message):
             if pending_booking is not None:
                 self.memory.clear_pending_booking(active_session_id)
-                answer = "Understood. I cancelled the pending interview request and did not save a booking."
+                answer = (
+                    "Understood. I cancelled the pending interview request "
+                    "and did not save a booking."
+                )
                 booking_status = "cancelled"
             else:
                 answer = "There is no pending interview request in this chat session to cancel."
