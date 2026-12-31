@@ -1,8 +1,11 @@
+import hashlib
 import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pypdf.errors import PdfReadError
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_services
@@ -18,6 +21,7 @@ from app.services.document_processor import (
 )
 
 logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
 
@@ -34,20 +38,35 @@ def ingest_document(
     services: ServiceContainer = Depends(get_services),
 ) -> DocumentIngestResponse:
     filename = Path(file.filename or "uploaded-file").name
-    content = file.file.read(services.settings.max_upload_size_mb * 1024 * 1024 + 1)
-    if len(content) > services.settings.max_upload_size_mb * 1024 * 1024:
+    max_size = services.settings.max_upload_size_mb * 1024 * 1024
+    content = file.file.read(max_size + 1)
+
+    if len(content) > max_size:
         raise HTTPException(
-            status_code=413, detail="Uploaded file exceeds the configured size limit."
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Uploaded file exceeds the configured size limit.",
+        )
+
+    content_hash = hashlib.sha256(content).hexdigest()
+
+    existing_document = db.scalar(select(Document).where(Document.content_hash == content_hash))
+
+    if existing_document:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This exact document has already been uploaded.",
         )
 
     try:
         text, content_type = extract_text(filename, content)
+
         chunks = chunk_text(
             text,
             strategy,
             services.settings.chunk_size,
             services.settings.chunk_overlap,
         )
+
     except (
         UnsupportedDocumentError,
         EmptyDocumentError,
@@ -55,26 +74,41 @@ def ingest_document(
         UnicodeError,
         ValueError,
     ) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
     if not chunks:
-        raise HTTPException(status_code=400, detail="The document did not produce any text chunks.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The document did not produce any text chunks.",
+        )
 
     document = Document(
         filename=filename,
         content_type=content_type,
         file_size_bytes=len(content),
+        content_hash=content_hash,
         chunking_strategy=strategy,
         chunk_count=len(chunks),
     )
+
     vector_ids: list[str] = []
+
     try:
         db.add(document)
-        db.flush()  # Generate the document UUID before sending points to Qdrant.
+        db.flush()
+
         vectors = services.embeddings.embed_documents(chunks)
+
         vector_ids = services.vector_store.upsert_document_chunks(
-            document.id, filename, chunks, vectors
+            document.id,
+            filename,
+            chunks,
+            vectors,
         )
+
         db.add_all(
             [
                 DocumentChunk(
@@ -86,18 +120,64 @@ def ingest_document(
                 for index, chunk in enumerate(chunks)
             ]
         )
+
         db.commit()
-    except Exception as exc:
-        logger.exception("Document ingestion failed for %s", filename)
+
+    except IntegrityError as exc:
         db.rollback()
+
+        # Check whether another request inserted this exact document.
+        duplicate_id = db.scalar(select(Document.id).where(Document.content_hash == content_hash))
+
+        if duplicate_id is not None:
+            logger.warning("Duplicate document upload detected for %s", filename)
+
+            if vector_ids:
+                try:
+                    services.vector_store.delete_document(document.id)
+                except Exception:
+                    logger.exception(
+                        "Failed to clean up Qdrant vectors for document %s",
+                        document.id,
+                    )
+
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This exact document has already been uploaded.",
+            ) from exc
+
+        logger.exception("Database integrity error during ingestion of %s", filename)
+
         if vector_ids:
             try:
                 services.vector_store.delete_document(document.id)
             except Exception:
-                # The original exception is more useful; a reconciliation job can clean orphans.
-                pass
+                logger.exception(
+                    "Failed to clean up Qdrant vectors for document %s",
+                    document.id,
+                )
+
         raise HTTPException(
-            status_code=500, detail="Document ingestion failed. Check service logs."
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Document ingestion failed. Check service logs.",
+        ) from exc
+
+    except Exception as exc:
+        logger.exception("Document ingestion failed for %s", filename)
+        db.rollback()
+
+        if vector_ids:
+            try:
+                services.vector_store.delete_document(document.id)
+            except Exception:
+                logger.exception(
+                    "Failed to clean up Qdrant vectors for document %s",
+                    document.id,
+                )
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Document ingestion failed. Check service logs.",
         ) from exc
 
     return DocumentIngestResponse(

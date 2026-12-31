@@ -1,193 +1,209 @@
-# PalmMind AI — Document Ingestion & Conversational RAG Backend
+# PalmMind RAG — Document Intelligence API
 
-A modular backend implementation for the PalmMind AI hiring task. It exposes two primary REST APIs:
+A modular FastAPI backend for document ingestion, vector-based retrieval, grounded conversational responses, Redis chat memory, and interview booking.
 
-1. **Document Ingestion** — upload PDF/TXT files, extract text, choose a chunking strategy, create embeddings, index chunks in Qdrant, and persist document/chunk metadata in PostgreSQL.
-2. **Conversational RAG** — retrieve relevant chunks, assemble a custom prompt (without `RetrievalQAChain`), generate an answer with an OpenAI-compatible LLM, and maintain multi-turn conversation state in Redis. The same conversation endpoint can collect interview details through LLM-assisted extraction and persist an interview request in PostgreSQL.
+## 1. Features
 
-There is no frontend/UI. The HTTP API is documented by Swagger at `/docs`.
+- PDF and TXT document upload.
+- Two selectable chunking strategies: `fixed_size` and `recursive`.
+- Document embeddings using `BAAI/bge-small-en-v1.5`.
+- Vector storage using Qdrant.
+- Document and chunk metadata stored in PostgreSQL.
+- SHA-256 content hashing to prevent duplicate uploads.
+- Custom Retrieval-Augmented Generation (RAG) pipeline.
+- Conversational history and pending booking state stored in Redis.
+- Multi-turn interview booking that collects name, email, interview date, and interview time.
+- Typed request and response schemas.
+- Modular service-based architecture.
 
-## 1. Architecture
+## 2. Technology stack
 
-```text
-                   POST /api/v1/documents
-                              |
-                              v
-                      FastAPI / Router
-                              |
-                PDF/TXT extraction (pypdf)
-                              |
-                  Selectable chunking layer
-                     /              \
-              fixed_size           recursive
-                     \              /
-                              |
-                     FastEmbed embeddings
-                              |
-                       Qdrant vector DB
-                              |
-               PostgreSQL document + chunk metadata
+| Component | Technology |
+|---|---|
+| API | FastAPI |
+| Language | Python |
+| Embeddings | FastEmbed |
+| Embedding model | BAAI/bge-small-en-v1.5 |
+| Vector database | Qdrant |
+| Relational database | PostgreSQL |
+| Chat memory | Redis |
+| LLM integration | OpenAI-compatible API |
+| Containerization | Docker Compose |
+| Testing | Pytest |
+| Code quality | Ruff |
 
-                    POST /api/v1/chat
-                              |
-                              v
-                     FastAPI / Router
-                              |
-                    Redis chat history
-                              |
-                    Booking intent / RAG
-                      /              \
-           LLM field extraction       Query embedding
-                      |                    |
-            Validate required fields   Qdrant top-k search
-                      |                    |
-             PostgreSQL booking       Context construction
-                      |                    |
-             Ask missing fields       Custom RAG prompt
-                                           |
-                                   OpenAI-compatible LLM
-                                           |
-                                     Redis chat history
-```
-
-### Technology choices
-
-| Concern | Implementation | Reason |
-|---|---|---|
-| API | FastAPI + Pydantic v2 | Typed request/response schemas and automatic OpenAPI docs |
-| PDF/TXT parsing | pypdf + UTF-8 text decoding | Direct extraction without a UI or OCR dependency |
-| Chunking | Fixed-size + recursive separator-based | Provides a measurable selectable comparison |
-| Embeddings | FastEmbed, `BAAI/bge-small-en-v1.5` | Local CPU embeddings; 384 dimensions |
-| Vector database | Qdrant | Dedicated vector storage and similarity search |
-| Metadata and bookings | PostgreSQL + SQLAlchemy 2 | Durable relational persistence |
-| Conversation memory | Redis lists + TTL | Fast multi-turn context with automatic expiry |
-| Generation / extraction | OpenAI-compatible Chat Completions API | Supports OpenAI or compatible providers such as Groq |
-
-No FAISS, Chroma, or `RetrievalQAChain` is used. Retrieval, context assembly, prompting, generation, and source formatting are implemented explicitly in `app/services/rag_service.py`.
-
-## 2. Project structure
+## 3. Project structure
 
 ```text
-app/
-  api/
-    dependencies.py
-    routes/
-      documents.py          # POST /api/v1/documents
-      chat.py               # POST /api/v1/chat
-  core/
-    config.py               # Typed environment configuration
-    container.py            # Service construction
-  db/
-    base.py
-    models.py               # Documents, chunks, interview bookings
-    session.py
-  schemas/
-    documents.py
-    chat.py
-    booking.py
-  services/
-    booking_service.py      # Field validation + persistence
-    chunking.py             # Two chunking strategies
-    document_processor.py   # PDF/TXT extraction
-    embedding_service.py    # FastEmbed
-    llm_service.py          # LLM generation + booking extraction
-    memory_service.py       # Redis chat history + pending booking state
-    rag_service.py          # Custom retrieval-augmented generation
-    vector_store.py         # Qdrant adapter
-tests/
-Dockerfile
-docker-compose.yml
-requirements.txt
-requirements-dev.txt
-.env.example
+palmmind-RAG/
+├── app/
+│   ├── api/
+│   │   └── routes/
+│   │       ├── chat.py
+│   │       └── documents.py
+│   ├── core/
+│   │   ├── config.py
+│   │   └── container.py
+│   ├── db/
+│   │   ├── models.py
+│   │   └── session.py
+│   ├── schemas/
+│   └── services/
+│       ├── booking_service.py
+│       ├── chunking.py
+│       ├── embedding_service.py
+│       ├── extraction.py
+│       ├── llm_service.py
+│       ├── rag_service.py
+│       └── vector_store.py
+├── examples/
+│   ├── sample_candidate_handbook.txt
+│   ├── test_candidate_handbook.txt
+│   └── test_candidate_handbook.pdf
+├── migrations/
+│   └── 001_add_document_content_hash.sql
+├── tests/
+├── .env.example
+├── .gitignore
+├── docker-compose.yml
+├── Dockerfile
+├── pyproject.toml
+└── README.md
 ```
 
-## 3. Run locally with Docker Compose (recommended)
+## 4. Run locally with Docker Compose
 
 ### Prerequisites
 
-- Docker Desktop with Docker Compose enabled
-- An API key for an OpenAI-compatible LLM provider (Groq is used as the example)
-- Python 3.11+ only if running tests or the API outside Docker
+- Docker Desktop or Docker Engine with Docker Compose.
+- An API key from a supported OpenAI-compatible LLM provider.
+- Git.
 
 ### Setup
-### Database migration: duplicate protection
 
-For an existing PostgreSQL database, apply the content-hash migration:
+Clone the repository and enter the project directory:
 
 ```bash
-docker compose exec -T postgres psql -U palmmind -d palmmind < migrations/001_add_document_content_hash.sql
+git clone https://github.com/livz03/palmmind-RAG.git
+cd palmmind-RAG
 ```
 
-This migration:
-
-- Adds the nullable `content_hash` column (`VARCHAR(64)`).
-- Creates the unique index `uq_documents_content_hash`.
-- Preserves existing document records.
-
-Existing documents receive `NULL` hashes and are not automatically backfilled. New uploads are checked using their SHA-256 hashes.
-
-### Run without Docker (optional)
-
-You must provide reachable PostgreSQL, Redis, and Qdrant instances, then:
+Create the environment file:
 
 ```bash
-python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-
-pip install -r requirements-dev.txt
 cp .env.example .env
-# Edit DATABASE_URL, REDIS_URL, QDRANT_URL, and LLM_API_KEY.
-uvicorn app.main:app --reload
 ```
 
-SQLite can be used for quick local experimentation by setting `DATABASE_URL=sqlite:///./palmmind.db`; the supplied Docker deployment uses PostgreSQL.
+Edit `.env` locally and configure your LLM provider settings. Never commit `.env` or share API keys.
 
-## 4. API 1 — Document ingestion
+Start the services:
 
-**Endpoint:** `POST /api/v1/documents`
+```bash
+docker compose up --build
+```
 
-**Content type:** `multipart/form-data`
+The application starts with the API, PostgreSQL, Redis, and Qdrant services.
 
-| Parameter | Type | Required | Description |
-|---|---|---:|---|
-| `file` | PDF or TXT file | Yes | File to ingest; maximum size is configured by `MAX_UPLOAD_SIZE_MB` |
-| `strategy` | Query string | No | `fixed_size` or `recursive`; defaults to `recursive` |
+The first embedding operation may take longer because the embedding model needs to be downloaded.
 
-Example using cURL:
+### Service endpoints
+
+| Service | URL |
+|---|---|
+| Swagger UI | http://localhost:8000/docs |
+| OpenAPI schema | http://localhost:8000/openapi.json |
+| Health check | http://localhost:8000/health |
+| Qdrant dashboard | http://localhost:6333/dashboard |
+
+Stop the services:
+
+```bash
+docker compose down
+```
+
+To remove containers and persistent Docker volumes:
+
+```bash
+docker compose down -v
+```
+
+**Warning:** Removing volumes deletes local database and vector-store data.
+
+## 5. Database migration — duplicate protection
+
+The migration `migrations/001_add_document_content_hash.sql` adds a SHA-256 content hash column and a unique index to the PostgreSQL `documents` table.
+
+### Existing database
+
+If the database was created before duplicate protection was added, apply the migration before starting the updated API:
+
+```bash
+docker compose up -d postgres
+
+docker compose exec -T postgres psql -U palmmind -d palmmind < migrations/001_add_document_content_hash.sql
+
+docker compose up --build
+```
+
+The migration uses `IF NOT EXISTS`, so it can safely be applied when the column or index already exists.
+
+### Fresh database
+
+For a fresh database, SQLAlchemy creates the `content_hash` column from the current model during initial table creation. The migration can also be applied afterward.
+
+**Existing records:** Documents already stored before this migration receive a `NULL` content hash. The migration does not automatically calculate hashes for historical documents.
+
+## 6. API 1 — Document ingestion
+
+**Endpoint**
+
+```http
+POST /api/v1/documents
+```
+
+### Request parameters
+
+| Parameter | Type | Description |
+|---|---|---|
+| `file` | File | PDF or TXT document |
+| `strategy` | Query parameter | `fixed_size` or `recursive` |
+
+### Example: upload a TXT file
 
 ```bash
 curl -X POST "http://localhost:8000/api/v1/documents?strategy=recursive" \
-  -H "accept: application/json" \
-  -F "file=@./examples/sample_candidate_handbook.txt"
+  -F "file=@examples/test_candidate_handbook.txt"
 ```
 
-A fictional test file is included at `examples/sample_candidate_handbook.txt` so you can
-smoke-test ingestion without using any real candidate or company information.
+### Example: upload a PDF file
 
-Example response:
-
-```json
-{
-  "document_id": "c6d90fa1-94d5-44e6-a25c-7d5b00bb9185",
-  "filename": "sample.pdf",
-  "chunking_strategy": "recursive",
-  "chunks_created": 12,
-  "message": "Document extracted, chunked, embedded, and indexed successfully."
-}
+```bash
+curl -X POST "http://localhost:8000/api/v1/documents?strategy=fixed_size" \
+  -F "file=@examples/test_candidate_handbook.pdf"
 ```
+
+### Ingestion workflow
+
+1. Validate the uploaded file and size.
+2. Calculate the SHA-256 content hash.
+3. Check whether identical content already exists.
+4. Extract text from the PDF or TXT file.
+5. Split the extracted text using the selected chunking strategy.
+6. Generate embeddings for the chunks.
+7. Store vectors and their metadata in Qdrant.
+8. Store document and chunk metadata in PostgreSQL.
+9. Return the ingestion response.
 
 ### Duplicate upload protection
 
-PalmMind RAG uses SHA-256 content hashing to prevent duplicate document ingestion.
+PalmMind RAG uses SHA-256 content hashing to prevent identical documents from being ingested more than once.
 
-- A new document is accepted and processed normally.
+- New document content is accepted.
 - Uploading identical content again returns HTTP `409 Conflict`.
-- Duplicate detection is based on file content, not filename. Renaming an identical file does not bypass detection.
-- The SHA-256 hash is stored in PostgreSQL and protected by a unique index.
+- Renaming a file does not bypass duplicate detection.
+- The selected chunking strategy does not bypass duplicate detection.
+- The hash is stored in PostgreSQL and protected by a unique index.
+- Concurrent duplicate uploads are also handled through database uniqueness protection.
 
 Example duplicate response:
 
@@ -197,179 +213,141 @@ Example duplicate response:
 }
 ```
 
-To compare chunking strategies, use two different documents with different contents. Uploading identical content a second time is rejected, even if you select a different chunking strategy.
+To compare chunking strategies, use different documents with different contents. Identical content is rejected even if a different strategy is selected.
 
-### Chunking methods
+## 7. API 2 — Conversational RAG and interview booking
 
-- **`fixed_size`**: character windows bounded by `CHUNK_SIZE`, with `CHUNK_OVERLAP` characters carried between neighbouring chunks. It is predictable and easy to benchmark.
-- **`recursive`**: attempts paragraph, newline, sentence, punctuation, and word boundaries before falling back to character splitting. It aims to retain readable semantic units while respecting the configured maximum size.
+**Endpoint**
 
-Both methods validate that overlap is smaller than chunk size. The chosen strategy and chunk count are stored in PostgreSQL; chunk text and vector identifiers are also persisted for traceability.
+```http
+POST /api/v1/chat
+```
 
-## 5. API 2 — Conversational RAG + interview booking
-
-**Endpoint:** `POST /api/v1/chat`
-
-**Content type:** `application/json`
-
-Request:
+### Example request
 
 ```json
 {
-  "session_id": "candidate-session-001",
-  "message": "What are the main responsibilities described in the uploaded policy?",
+  "message": "What technologies are used in the candidate handbook?",
   "top_k": 5
 }
 ```
 
-`session_id` is optional. When omitted, the API creates a UUID. Reuse the same session ID for follow-up questions so Redis can retrieve previous messages.
-
-Example RAG response:
+### Example response structure
 
 ```json
 {
-  "session_id": "candidate-session-001",
-  "answer": "The document lists three main responsibilities: ... [1]",
-  "sources": [
-    {
-      "document_id": "c6d90fa1-94d5-44e6-a25c-7d5b00bb9185",
-      "filename": "sample.pdf",
-      "chunk_index": 3,
-      "score": 0.82,
-      "text_excerpt": "..."
-    }
-  ],
+  "session_id": "generated-session-id",
+  "answer": "The answer is based on the retrieved document content.",
+  "sources": [],
   "booking_status": null,
   "booking_id": null,
   "missing_booking_fields": []
 }
 ```
 
-### Multi-turn example
+### RAG workflow
 
-First request:
+1. Receive the user's message and session ID.
+2. Retrieve relevant conversation history from Redis.
+3. Generate an embedding for the question.
+4. Search Qdrant for relevant document chunks.
+5. Build a context from the retrieved chunks.
+6. Send the question and context to the configured LLM.
+7. Return a grounded answer with source information.
+8. Save the conversation in Redis.
 
-```json
-{
-  "session_id": "candidate-session-001",
-  "message": "Can you schedule an interview for me?"
-}
-```
+The RAG pipeline is implemented directly in the application rather than using a prebuilt `RetrievalQAChain`.
 
-The backend uses the LLM to extract details already provided. If information is missing, it keeps collected fields in Redis and asks for the remaining values.
+### Multi-turn conversation
 
-Follow-up requests reuse the same session ID, for example:
+A client can reuse the same `session_id` in later requests to continue a conversation.
 
-```json
-{
-  "session_id": "candidate-session-001",
-  "message": "My name is Asha Rai."
-}
-```
+If no session ID is supplied, the API generates one and returns it.
 
-```json
-{
-  "session_id": "candidate-session-001",
-  "message": "asha@example.com, 2027-01-05, 14:30 Nepal time."
-}
-```
+### Interview booking
 
-The API will return the fields still missing, or persist the completed request in PostgreSQL. Booking dates and times are stored with the configured timezone (`Asia/Kathmandu` by default).
+The conversational API can collect these four fields:
 
-Example completed booking response:
+1. Candidate name.
+2. Email address.
+3. Interview date.
+4. Interview time.
 
-```json
-{
-  "session_id": "candidate-session-001",
-  "answer": "Your interview request has been saved. Reference ID: ... The request is recorded as pending; the hiring team still needs to confirm availability.",
-  "sources": [],
-  "booking_status": "requested",
-  "booking_id": "...",
-  "missing_booking_fields": []
-}
-```
+The booking workflow retains previously supplied information in Redis while asking for missing fields.
 
-**Important:** This implementation records an interview *request*. It does not have access to a recruiter's calendar and therefore does not falsely claim that an interview slot is confirmed.
+When all required information is available and valid, the booking is stored in PostgreSQL.
 
-### RAG pipeline (custom implementation)
+A booking with status `requested` is a recorded request, not a confirmed interview appointment.
 
-1. Read Redis history for the supplied session ID.
-2. Convert the latest user message into a query embedding.
-3. Search Qdrant for the top-k most similar chunks.
-4. Build a labelled context block from retrieved text and metadata.
-5. Construct the LLM messages explicitly: system instructions, bounded history, and the current question.
-6. Ask the model to answer from retrieved context and cite labels such as `[1]`.
-7. Store the user and assistant messages in Redis with a configurable TTL.
-8. Return the response and source metadata to the caller.
+## 8. Configuration
 
-The LLM is instructed to state when the uploaded documents do not contain enough evidence rather than inventing an answer.
+Copy `.env.example` to `.env` and configure the required settings.
 
-## 6. Configuration reference
+Important configuration categories include:
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `LLM_API_KEY` | Empty | Required for chat and booking extraction |
-| `LLM_BASE_URL` | Groq-compatible endpoint | OpenAI-compatible provider URL |
-| `LLM_MODEL` | `llama-3.3-70b-versatile` | Chat and extraction model |
-| `DATABASE_URL` | SQLite in app config; PostgreSQL in Compose | SQL database connection |
-| `REDIS_URL` | `redis://localhost:6379/0` | Conversation memory connection |
-| `REDIS_CHAT_TTL_SECONDS` | `86400` | History and pending booking TTL |
-| `QDRANT_URL` | `http://localhost:6333` | Qdrant endpoint |
-| `QDRANT_COLLECTION` | `palmmind_documents` | Vector collection name |
-| `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | FastEmbed model name |
-| `EMBEDDING_DIMENSION` | `384` | Must match the selected embedding model |
-| `CHUNK_SIZE` | `1000` | Maximum target chunk length in characters |
-| `CHUNK_OVERLAP` | `150` | Neighbouring chunk overlap in characters |
-| `DEFAULT_TOP_K` | `5` | Number of chunks retrieved by default |
-| `MAX_UPLOAD_SIZE_MB` | `20` | Maximum accepted file size |
-| `TIMEZONE` | `Asia/Kathmandu` | Timezone used for interpreting and storing interview requests |
+- LLM API key, base URL, and model.
+- PostgreSQL connection URL.
+- Redis connection URL and chat-memory TTL.
+- Qdrant URL and collection name.
+- Embedding model and vector dimension.
+- Chunk size and overlap.
+- Maximum upload size.
+- Booking timezone.
 
-For a different OpenAI-compatible provider, update `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`. The embedding model is local and does not require an LLM provider key.
+The default embedding model is `BAAI/bge-small-en-v1.5`, with a 384-dimensional vector representation.
 
-## 7. Tests and code quality
+Keep credentials in `.env`. Do not put real API keys in source files, README examples, Git commits, or screenshots.
 
-Run:
+## 9. Run tests and code-quality checks
+
+Activate the virtual environment:
 
 ```bash
-pip install -r requirements-dev.txt
-pytest -q
-ruff check .
+source .venv/bin/activate
 ```
 
-Unit tests cover both chunking strategies, input validation, basic PDF/TXT extraction behavior, and booking-field merging/validation. Integration testing requires live PostgreSQL, Redis, Qdrant, and an LLM API key.
-
-## 8. Engineering notes and production hardening
-
-- Upload size and extension are checked before extraction. Scanned/image-only PDFs are rejected with a clear message; OCR is intentionally outside the requested scope.
-- SQL records include source document details, chunk text, chunk indexes, and Qdrant point IDs. Qdrant payloads include document ID, filename, chunk index, and text.
-- The Redis history is bounded and expires automatically. Pending booking details use a separate expiring Redis key.
-- The booking flow validates email/date/time, accepts common 12-hour time formats, and rejects past date/time selections. The final status is `requested`, not `confirmed`.
-- The API does not expose credentials or raw infrastructure configuration in responses.
-- For a production deployment, add authentication/authorization, per-user quotas, malware scanning, structured audit logs, HTTPS, secrets management, migrations (Alembic), background ingestion jobs, retry/reconciliation for SQL–Qdrant partial failures, and observability/metrics.
-- The current SQL/Qdrant ingestion is synchronous to keep the take-home implementation easy to run and review. A high-volume deployment should move extraction and embedding to a worker queue.
-
-## 9. Provider references
-
-The example configuration uses Groq's OpenAI-compatible endpoint. Confirm the provider's
-currently enabled model IDs before deployment:
-
-- https://console.groq.com/docs/openai
-- https://console.groq.com/docs/models
-
-The configured `llama-3.3-70b-versatile` model is listed as a production model and supports
-JSON mode in Groq's model/tool-use documentation at the time this example was prepared.
-
-## 10. GitHub submission
-
-Create a new public repository, for example `palmmind-rag-backend`, then run these commands from this project folder:
+Run the tests:
 
 ```bash
-git init
-git add .
-git commit -m "Build PalmMind document ingestion and conversational RAG APIs"
-git branch -M main
-git remote add origin https://github.com/<your-github-username>/palmmind-rag-backend.git
-git push -u origin main
+python -m pytest -q
 ```
 
-Do **not** commit `.env` or any API key. Commit `.env.example` instead. Before submission, run the tests, confirm Docker Compose starts successfully, upload a sample PDF/TXT, and run a multi-turn chat/booking flow from `/docs`.
+Run Ruff:
+
+```bash
+python -m ruff check .
+```
+
+Check formatting:
+
+```bash
+python -m ruff format --check .
+```
+
+Check Python compilation:
+
+```bash
+python -m compileall app
+```
+
+Check Git whitespace errors:
+
+```bash
+git diff --check
+```
+
+## 10. Engineering notes and limitations
+
+- Qdrant stores document vectors; PostgreSQL stores document and chunk metadata.
+- Redis stores conversational history and pending interview-booking information.
+- SHA-256 hashing protects against identical file-content uploads.
+- Historical records created before the hash migration are not automatically fingerprinted.
+- The application uses a custom RAG implementation.
+- Retrieved document context is used to ground generated answers.
+- Interview requests are stored as requests and are not automatically confirmed appointments.
+- Production deployment should add authentication, authorization, rate limiting, monitoring, backups, and stronger operational error handling.
+- For production, database schema changes should be managed through a controlled migration process.
+
+## 11. Repository
+
+GitHub: https://github.com/livz03/palmmind-RAG
