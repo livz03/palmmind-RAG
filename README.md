@@ -182,12 +182,12 @@ Example response:
 
 ### Duplicate upload protection
 
-Every uploaded document is fingerprinted using SHA-256 before ingestion.
+PalmMind RAG uses SHA-256 content hashing to prevent duplicate document ingestion.
 
 - A new document is accepted and processed normally.
-- An identical document is rejected with HTTP `409 Conflict`.
+- Uploading identical content again returns HTTP `409 Conflict`.
 - Duplicate detection is based on file content, not filename. Renaming an identical file does not bypass detection.
-- The SHA-256 hash is stored in PostgreSQL with a unique index.
+- The SHA-256 hash is stored in PostgreSQL and protected by a unique index.
 
 Example duplicate response:
 
@@ -197,7 +197,7 @@ Example duplicate response:
 }
 ```
 
-To compare the two chunking strategies, use two different test documents with different contents. Uploading identical content a second time will be rejected, regardless of the selected strategy.
+To compare chunking strategies, use two different documents with different contents. Uploading identical content a second time is rejected, even if you select a different chunking strategy.
 
 ### Chunking methods
 
