@@ -188,7 +188,24 @@ Example response:
 }
 ```
 
-To compare strategies, upload the same file using `?strategy=fixed_size` and `?strategy=recursive`. Each upload is stored as a distinct document record.
+### Duplicate upload protection
+
+Every uploaded document is fingerprinted using SHA-256 before ingestion.
+
+- A new document is accepted and processed normally.
+- An identical document is rejected with HTTP `409 Conflict`.
+- Duplicate detection is based on file content, not filename. Renaming an identical file does not bypass detection.
+- The SHA-256 hash is stored in PostgreSQL with a unique index.
+
+Example duplicate response:
+
+```json
+{
+  "detail": "This exact document has already been uploaded."
+}
+```
+
+To compare the two chunking strategies, use two different test documents with different contents. Uploading identical content a second time will be rejected, regardless of the selected strategy.
 
 ### Chunking methods
 
