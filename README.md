@@ -111,29 +111,21 @@ requirements-dev.txt
 - Python 3.11+ only if running tests or the API outside Docker
 
 ### Setup
+### Database migration: duplicate protection
+
+For an existing PostgreSQL database, apply the content-hash migration:
 
 ```bash
-# 1. Move into the project directory
-cd palmmind-rag-backend
-
-# 2. Create your local environment file
-cp .env.example .env
-
-# 3. Edit .env and set your LLM provider key
-# LLM_API_KEY=your_provider_api_key
-
-# 4. Start API, PostgreSQL, Redis, and Qdrant
-docker compose up --build
+docker compose exec -T postgres psql -U palmmind -d palmmind < migrations/001_add_document_content_hash.sql
 ```
 
-The first embedding operation downloads the FastEmbed model. The first startup may therefore take longer than later starts. API docs are available at:
+This migration:
 
-- Swagger UI: http://localhost:8000/docs
-- OpenAPI schema: http://localhost:8000/openapi.json
-- Health: http://localhost:8000/health
-- Qdrant dashboard/API: http://localhost:6333/dashboard
+- Adds the nullable `content_hash` column (`VARCHAR(64)`).
+- Creates the unique index `uq_documents_content_hash`.
+- Preserves existing document records.
 
-Stop services with `docker compose down`. Persistent database/vector data remains in Docker volumes. To delete all local data as well, use `docker compose down -v`.
+Existing documents receive `NULL` hashes and are not automatically backfilled. New uploads are checked using their SHA-256 hashes.
 
 ### Run without Docker (optional)
 
